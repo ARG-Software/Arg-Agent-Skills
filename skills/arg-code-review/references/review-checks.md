@@ -50,7 +50,7 @@ git diff "origin/$DEFAULT"...HEAD -U0 | grep -E '^\+.*(\bfrom\s+["'\'']|\brequir
 ```
 
 3. For each, resolve the target layer from the importing file's path and the specifier (alias or relative path; resolve `../../` against the file's folder).
-4. Report imports that point outward. Also check composition: `new SomeAdapter(...)` outside the composition root, or UI code importing a repository/gateway directly.
+4. Report imports that point outward. Also check composition: `new SomeAdapter(...)` outside the composition root, or UI code importing a repository/gateway directly. Report a controller, endpoint or page that imports a repository or an application service (blocking): it must go through a use case.
 5. Report a use case or handler that calls another one (blocking). Look for a `*.usecase` file that imports another `*.usecase`, a handler constructor that takes another handler or use case, or `ISender`, `IMediator`, `CommandBus`, `QueryBus` or `IBus` injected into a command or query handler. The fix is to move the shared logic into the domain or behind a port, or to chain the steps at the edge or through a domain event. A domain-event handler, saga or process manager that dispatches the next command is chaining, not a violation.
 
 6. Report business logic in the database (blocking). Look for new stored procedures, triggers or database functions in migrations or SQL files (`CREATE PROCEDURE`, `CREATE FUNCTION`, `CREATE TRIGGER`, `CREATE OR REPLACE`), and for calls to them (`EXEC`, `CALL`, `CommandType.StoredProcedure`, `FromSqlRaw("EXEC`). The fix is to move the rule into the domain or a use case and keep the database to data and integrity. Accept one only when the PR explains why a schema, index or query fix was not enough and that the user approved it.
@@ -63,6 +63,9 @@ Stack hints:
 - **Nx**: a missing or wrong `tags` entry in a new `project.json`; `depConstraints` loosened (`*` → `*`).
 - **.NET**: `Microsoft.EntityFrameworkCore` or `Microsoft.AspNetCore` in `Domain`/`Application`; a new `ProjectReference` that points outward.
 - **MCP servers**: `@modelcontextprotocol/*` imported outside the MCP adapter; framework, ORM or SDK imports in domain/application; the MCP adapter importing the ORM or queue; business logic or role checks inside tool handlers; `console.log` in a stdio server.
+
+7. Report infrastructure sibling imports (blocking). A file under `infrastructure/<area>/` that value-imports `infrastructure/<other-area>/` (or the ORM from a job/outbox framework) should be wired in the composition root instead. Type-only imports of a port are allowed. The fix is a port in the importing area, implemented next door, constructed in bootstrap.
+8. Report `fetch(` / `HttpClient` / `axios` outside the one API client or HTTP adapter (blocking when the repo already has that client). Pages, use cases and domain code must not call the network.
 
 False positives: type-only imports that the repo's rules explicitly allow, test files (they may import across layers to build fakes, unless the repo says otherwise), and the composition root.
 
@@ -82,7 +85,13 @@ grep -rnE 'export (function|const) (unique|clamp|sum|pluralize|isString|debounce
 
 Compare behaviour, not just names. A private `uniq` that equals `lib/unique` is a finding; a helper with different semantics (stable ordering, a custom key) is not. A one-line wrapper that only renames a lib function is a finding.
 
+New files that are not a seam: a type, stub, Settings wrapper or HTTP helper in its own file with a single caller. One implementation wrapped in a factory plus extra files (`types.ts`, `http.ts`, `unavailable.ts`) is a finding. Several implementations in `providers/` or `vendors/` plus a factory is not. A vendor gateway split by concern because it would otherwise be a god file is not.
+
+A new `IClock` / `ITimeProvider` port (or a clock injected through application ports) is a suggestion: domain methods should take `now`, and application code should read the language or framework clock. Not a finding when the repo already has that port and the diff only uses it.
+
 ## Naming
+
+New files whose names fight the repo's case (kebab where the repo uses words-together, or the reverse) are a suggestion, not a rewrite of existing files. If the project is new or mixed, the change should have asked the user.
 
 New or renamed identifiers in the diff that are abbreviated instead of written out in full. That includes single letters (outside a numeric loop index), lambda and callback parameters such as `(x) =>`, `(a, b) =>` or `c => c.Id`, shortened words (`res`, `req`, `cfg`, `deps`, `ct`, `el`, `tmp`, `btn`, `msg`, `err`), and vowel-dropped names (`dnsSrv`, `mgr`, `usrCnt`). Report them as a suggestion with the full name, for example `r` → `response`. Make it blocking when a public API, an exported function or a shared type would carry the short name. Not findings: acronyms that are better known than their long form (`id`, `url`, `http`, `json`, `sql`, `api`, `dns`, `uuid`), the domain's own terms, and names the diff did not add or change.
 
@@ -100,9 +109,15 @@ Look for code that turns "could not observe" into a verdict:
 
 A finding needs the path from the fallback to a user-facing verdict or score. A defensive default that never reaches a verdict is fine.
 
+## Facts, handlers and the UI
+
+- Catch-all events (`DomainChanged`, `EntityUpdated`) whose payload is a bag of fields, with a handler that inspects what changed: blocking when newly introduced. The entity should record a fact in the past tense from the method that changed it; the handler carries that out.
+- The domain constructing a job, importing a job type, or calling a queue: blocking. Jobs are the application's.
+- Frontend code that re-computes a rule the DTO already carries (status transitions, target prices, what a change would set off): suggestion. The UI should word the backend's data, not re-implement it.
+
 ## Tests
 
-- For each changed behaviour, find the test at the owning boundary: domain rule → domain test; use case → use case test with fakes; adapter → adapter test; UI flow → component or e2e test.
+- For each changed behaviour, find the test at the owning boundary: domain rule → domain test; use case → real use cases on a throwaway schema when the app has a database (fake only outbound ports), else a use-case test with fakes; adapter → adapter test; UI flow → component or e2e test.
 - For a fix: the PR should add or change a test that fails without the fix. Check by reading the test against the old code, or run it on the base commit when cheap:
 
 ```bash
@@ -119,7 +134,7 @@ git diff "origin/$DEFAULT"...HEAD --name-only | grep -E '(^|/)\.env($|\.)' | gre
 git diff "origin/$DEFAULT"...HEAD | grep -nE '^\+.*((api|secret|private)[_-]?key|token|password|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|sk_live_)' 
 ```
 
-- New `process.env.X` / `configuration["X"]` / `import.meta.env.X` must have a matching `.env.example` entry and be read through the config module.
+- New `process.env.X` / `configuration["X"]` / `import.meta.env.X` must have a matching `.env.example` entry and be read through the config module. Infrastructure that imports the config module, or reads the environment itself, is a finding: it should receive typed values from the composition root.
 - Publishable keys (`pk_`, Supabase anon, captcha site keys, Firebase web config) are public by design; do not flag them, but do flag secret keys in client bundles.
 - Never paste a found secret into the review. Say where it is and that it must be rotated.
 

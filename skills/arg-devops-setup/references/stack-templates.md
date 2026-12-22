@@ -82,7 +82,7 @@ The `chore` and `ci` prefixes keep dependency bumps out of releases. Use `prefix
 // test/architecture/layers.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EXTERNAL, OUTSIDE, usagesOutside, violations } from "../../tools/architecture/layers.js";
+import { EXTERNAL, OUTSIDE, siblingFolderImports, usagesOutside, violations } from "../../tools/architecture/layers.js";
 
 // Offenders that existed before the setup. Remove an entry when it is fixed; never add one.
 const KNOWN_EXCEPTIONS = [
@@ -102,7 +102,12 @@ for (const [name, check] of Object.entries(RULES)) {
 }
 
 test("only the config module reads the environment", () => {
-  assert.deepEqual(usagesOutside(["infrastructure"], /\b(process\.env|import\.meta\.env)\b/), []);
+  // Allowed layer is wherever the config module lives (often bootstrap). Not all of infrastructure.
+  assert.deepEqual(usagesOutside(["bootstrap"], /\b(process\.env|import\.meta\.env)\b/), []);
+});
+
+test("infrastructure folders do not import siblings", () => {
+  assert.deepEqual(siblingFolderImports("infrastructure"), []);
 });
 
 test("every known exception still exists (delete the fixed ones)", () => {

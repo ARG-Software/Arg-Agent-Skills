@@ -30,7 +30,7 @@ More skills are on the way. Watch the repo to hear about new ones.
 
 Every skill includes the same base rules, so your agent works the same way whatever the stack:
 
-- **Built to scale**: business rules never depend on frameworks, so the system endures as it grows, and architecture tests enforce every layer rule.
+- **Built to scale**: business rules never depend on frameworks, so the system endures as it grows, and architecture tests enforce every layer rule. Infrastructure folders do not import siblings; a file is a real seam, not a type or stub.
 - **A dependency-free `lib` folder** for reusable helpers, never copied between files.
 - **One branch per feature or fix**, and a PR with a Conventional Commit title reviewed by a human. The agent never merges.
 - **CI before the default branch**, plus a ruleset that requires it.

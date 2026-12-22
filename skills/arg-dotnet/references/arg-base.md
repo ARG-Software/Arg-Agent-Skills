@@ -287,7 +287,7 @@ Keep the tracked template named `.env.example`. Tools treat `*.local` files as p
    !.env.example
    ```
 2. Document `cp .env.example .env` in the README quick start.
-3. Read environment variables **only in the config module**. It validates required values, fails fast with a clear message, and exports typed values. The composition root passes them on. An architecture test forbids reading the environment anywhere else.
+3. Read environment variables **only in the config module**. It validates required values, fails fast with a clear message, and exports typed values. The composition root passes those values on as objects (`IDatabaseConfig`, options). Infrastructure never imports the config module, and never reads the environment itself. Each vendor class owns its production URL. An architecture test forbids reading the environment anywhere except the config module.
 4. A config test checks that every key in `.env.example` is read by the config module, and that every variable the module reads is listed in `.env.example`.
 5. In CI, real values come from repository or environment secrets. Never echo them into logs.
 6. Before committing, check `git status` and `git diff --cached` for `.env` files or pasted keys. If a real secret was ever committed, tell the user to **rotate it**. Removing it from history is not enough.
@@ -314,8 +314,10 @@ Every rule in the skill's layer table is an automated check that runs in CI.
 
 - **One rule per test, with a descriptive name**, for example `"domain must not import infrastructure"`. A failure lists the offending `file -> import` pairs, not just `false`.
 - **Resolve both path aliases and relative imports.** A `../../infrastructure/x` escape must fail just like `@infrastructure/x`. Do not use ArchUnitTS's built-in `dependOnFiles()` for cross-layer rules: it does not resolve tsconfig path aliases (LukasNiessen/ArchUnitTS#88), so it passes silently on real violations.
-- **Package-ownership rules** keep libraries contained: only the persistence adapter may import the ORM, and only the HTTP adapter may import the HTTP client.
-- **Structural rules** check naming and placement: repositories implement their interfaces and live in infrastructure, and interfaces for ports are never declared in infrastructure.
+- **Package-ownership rules** keep libraries contained: only the persistence adapter may import the ORM, and only the HTTP adapter may import the HTTP client. A job or event framework reaches storage only through its own port, never the ORM.
+- **Infrastructure folders don't import siblings.** Persistence does not import security; the job worker does not import persistence. The composition root wires them. A type-only import of a port is allowed.
+- **Structural rules** check naming and placement: repositories implement their interfaces and live in infrastructure, and interfaces for ports are never declared in infrastructure. Presentation (controllers, endpoints) never imports a repository or an application service.
+- **I/O clients stay at the edge.** `fetch` / `HttpClient` live in one API client or HTTP adapter, not in pages, use cases or domain code.
 - **Use cases stay independent**: no use case or handler imports another one, or depends on the mediator or command bus. The layer rules cannot see this, because both sides sit in `application`, so it needs its own rule.
 - **When you add a layer, alias, project or package**, extend the rules in the same PR.
 
@@ -400,13 +402,32 @@ export function usagesOutside(allowedLayers, pattern) {
     filesUnder(`${SOURCE_ROOT}/${layer}`).filter((file) => pattern.test(stripComments(readFileSync(file, "utf8")))),
   );
 }
+
+/** Value-import pairs inside `layer` where a file in one first-level folder imports another folder of that layer. */
+export function siblingFolderImports(layer) {
+  const prefix = `${SOURCE_ROOT}/${layer}/`;
+  return filesUnder(`${SOURCE_ROOT}/${layer}`).flatMap((file) => {
+    const area = file.slice(prefix.length).split("/")[0];
+    return importSpecifiers(readFileSync(file, "utf8"))
+      .map((specifier) => {
+        const target = specifier.startsWith(".")
+          ? resolveRelative(specifier, file)
+          : specifier.startsWith(`@${layer}/`)
+            ? `${prefix}${specifier.slice(`@${layer}/`.length)}`
+            : null;
+        return target ? { specifier, target } : null;
+      })
+      .filter((item) => item && item.target.startsWith(prefix) && item.target.slice(prefix.length).split("/")[0] !== area)
+      .map((item) => `${file} -> ${item.specifier}`);
+  });
+}
 ```
 
 The test below uses Jest or Vitest globals. With ES modules (`"type": "module"`, or Node without a bundler), keep the `.js` extension in the import. For `node:test`, use `import { test } from "node:test"` and `import assert from "node:assert/strict"`, and replace `expect(x).toEqual([])` with `assert.deepEqual(x, [])`.
 
 ```js
 // test/architecture/layers.test.js
-import { EXTERNAL, OUTSIDE, sameRoleImports, usagesOutside, violations } from "../../tools/architecture/layers.js";
+import { EXTERNAL, OUTSIDE, sameRoleImports, siblingFolderImports, usagesOutside, violations } from "../../tools/architecture/layers.js";
 
 describe("architecture: dependencies point inward", () => {
   test("domain must not import any other layer", () => {
@@ -422,27 +443,37 @@ describe("architecture: dependencies point inward", () => {
     expect(violations("lib", ["domain", "application", "infrastructure", "presentation", "bootstrap", EXTERNAL, OUTSIDE])).toEqual([]);
   });
   test("only the config module reads the environment", () => {
-    expect(usagesOutside(["infrastructure"], /\b(process\.env|import\.meta\.env)\b/)).toEqual([]);
+    // Allowed layer is wherever the config module lives (often bootstrap). Not all of infrastructure.
+    expect(usagesOutside(["bootstrap"], /\b(process\.env|import\.meta\.env)\b/)).toEqual([]);
   });
   test("a use case never imports another use case", () => {
     expect(sameRoleImports("application", /\.usecase(\.[a-z]+)?$/)).toEqual([]);
   });
+  test("infrastructure folders do not import siblings", () => {
+    expect(siblingFolderImports("infrastructure")).toEqual([]);
+  });
 });
 ```
 
-The use-case rule relies on the `*.usecase` naming from section 5. If the project uses a different suffix (`.handler`, `.command`), use that instead. Import use cases by their file, not through a barrel (`@application/use-cases`), so the rule can see the import.
+The use-case rule relies on the `*.usecase` naming from section 5. If the project uses a different suffix (`.handler`, `.command`), use that instead. Import use cases by their file, not through a barrel (`@application/use-cases`), so the rule can see the import. Presentation must not import a repository or an application service: add a path rule for that in the same file, using the project's controller folder. `siblingFolderImports` counts every import, including `import type`; if the repo allows a type-only import of a port, skip those in the project's copy.
 
 ---
 
 ## 5. Clean code
 
-- **Name files and types by role**, following the local convention: `*.usecase`, `*.policy`, `*.repository`, `*.gateway`, `*.adapter`, `*.service`, `*.controller`, `*.mapper`, or the stack's equivalents.
-- **No abstraction for a single use.** Inline single-use code. Extract a private function only when it is used more than once, or when the host function would grow too big. Real replaceable ports (repositories, gateways, runtimes, external services) do deserve interfaces.
+- **Name files and types by role**, following the local convention: `*.usecase`, `*.policy`, `*.repository`, `*.gateway`, `*.adapter`, `*.service`, `*.controller`, `*.mapper`, or the stack's equivalents. File-name case follows the repository; if the project is new or mixed, **ask the user** (see "Naming" in the skill's base rules). Don't "fix" dashes, camelCase or dots.
+- **A file is a real seam.** Don't add a file for a type, a stub, a Settings wrapper or an HTTP helper that only one place uses. One implementation is a lookup in one file, not a factory. Several implementations are a factory plus a folder of them (`providers/`, `vendors/`). Splitting domain contracts by kind of declaration is not a licence to split infrastructure the same way. A vendor gateway may split by concern when the gateway would become a god file.
+- **No abstraction for a single use.** Inline single-use code. Extract a private function only when it is used more than once, or when the host function would grow too big. Real replaceable ports (repositories, gateways, runtimes, external services) do deserve interfaces. Don't declare a clock port: there is only ever one clock.
 - **No renaming aliases** (`type NewName = ExistingName`). Use the canonical type.
-- **Constants belong to policy or config**, never as magic numbers inside classes or UI.
-- **Compute and explain separately.** Code that computes a result produces data. Messages, recommendations and user copy come from a separate step. The UI renders statuses verbatim and never re-derives them from text.
+- **Constants belong to policy or config**, never as magic numbers inside classes or UI. Configuration arrives as typed values from the composition root; infrastructure never imports the config module.
+- **Compute and explain separately.** Code that computes a result produces data. Messages, recommendations and user copy come from a separate step. A rule the UI needs (what is allowed, what a change sets off, prices, statuses) is the backend's; frontend helpers only word it. The UI never re-derives those rules from text or from a parallel copy of the logic.
 - **Errors are values at the boundaries.** Expected failures (not found, validation, conflict) are typed results or typed errors that each adapter maps to its protocol. Unexpected errors are logged with context and never leak internals to users.
 - **A use case never calls another use case.** When two use cases need the same logic, move it down into the domain (an entity, value object, domain service or policy) or behind a port, and let both use it. When one action must trigger another, chain them at the edge (a controller, a UI-facing service, a saga or process manager), or raise a domain event whose handler starts the next use case. A use case that calls another hides a second transaction, a second authorisation check and a second set of side effects inside the first, and it couples their tests.
+- **Presentation talks only to use cases.** Controllers, endpoints and UI-facing adapters never reach a repository or an application service.
+- **Application services stay thin.** A lookup two use cases share stays as a private method in each. A rule goes to the domain. A read never needs a service: the repository joins. A service is only a step that really spans subjects, or an application rule that is not the domain's.
+- **Entities record facts; handlers carry them out.** An entity's method applies the rule and records a fact in the past tense (`ListingRepriced`). Handlers never decide what a change meant, and never switch on a catch-all `Changed` event. The domain never builds a job or knows a queue. A class of its own is only for a concept with its own state and several behaviours, not a wrapper around one or two functions.
+- **Frameworks sit in infrastructure, over their own ports.** The application owns what a job or event is and does (the entity, handlers, outcomes). The framework owns when and how it runs (lanes, claims, leases, retries). The framework's storage port lives with the framework, not next to the application's repository ports. The ORM stays in persistence. A scheduler takes a work port, never a use case.
+- **There is no clock port.** Domain methods take `now` (and ids) as arguments so they stay pure. Application code reads the time from the language or framework clock — a `clock.now()` helper in `lib`, `TimeProvider.GetUtcNow()`, `DateTime.UtcNow` — and passes it in. Tests move that helper. Real-time mechanics (pacing, caches, timeouts) keep the platform clock so a test never freezes them.
 - **Business logic lives in the app, not in the database.** No stored procedures, triggers or database functions that carry business rules, so the database can be replaced (relational to document, one engine to another) without porting logic. Constraints, keys and indexes are fine. When performance or atomicity seems to need a stored procedure, first try fixing the schema, an index or the query, and **ask the user** before writing one. An approved stored procedure is called only from a repository or adapter, holds no business rules, and has a comment explaining why it exists.
 - **Names are written out in full, so code reads like prose.** No single letters, no `res`/`req`/`cfg`/`deps`/`ct`/`el`, and no vowel-dropped names such as `dnsSrv` or `mgr`, not even in a lambda or a test. Functions are verb phrases (`startDnsServer`), booleans are questions (`isExpired`), and collections are plurals (`bookings`). The only short forms are acronyms that are better known than their long form (`id`, `url`, `http`, `json`, `sql`, `api`, `dns`). See "Naming: code reads like prose" in the skill's base rules.
 - **Functions do one thing at one level of abstraction.** Names reveal intent, and comments explain *why*, not *what*.
@@ -453,7 +484,7 @@ The use-case rule relies on the `*.usecase` naming from section 5. If the projec
 
 ## 6. Testing
 
-- **Test behaviour at the boundary that owns it.** Domain rules get unit tests. Use cases get tests with fake ports. Adapters get focused tests against the real technology (Testcontainers, an in-memory server, mocked platform APIs). Never monkey-patch private methods to reproduce a lower layer.
+- **Test behaviour at the boundary that owns it.** Domain rules get unit tests. When the app has a database, use-case tests run the **real** use cases on a throwaway database whose schema comes from the migrations, faking only outbound ports (HTTP, account, cloud). Use-case tests with fake ports still cover orchestration that does not need the schema. Adapters get focused tests against the real technology (Testcontainers, an in-memory server, mocked platform APIs). Never monkey-patch private methods to reproduce a lower layer.
 - **Architecture tests** and **config parity tests** run in CI on every PR.
 - **Every bug fix starts with a failing test** that reproduces the bug.
 - **No placeholder tests.** An empty test or `expect(true)` is worse than none, because it makes coverage lie.
@@ -461,7 +492,7 @@ The use-case rule relies on the `*.usecase` naming from section 5. If the projec
 - **Generated data is never hand-edited.** It comes from a script, and a scheduled workflow can regenerate it and open a PR for review.
 - **No dedicated tests for trivial code.** Code with no decisions in it (a getter, a field-for-field mapper, a pass-through) gets no tests of its own; the test of the behaviour that uses it covers it, and that test must actually reach it. A cognitive-complexity tool such as [cccc](https://github.com/moznion/cccc) can flag candidates (a score of 5 or less), but it suggests, it does not gate. These always get their own tests, whatever their score: regular expressions, domain rules and calculations (money, dates, rounding, boundary comparisons), parsing and formatting, `lib` functions, and bug fixes. Never split a function just to get under the threshold.
 - **Offer mutation testing before production.** Before a release reaches production (before the Release PR is merged, or before a deploy), **ask the user** whether to run mutation testing on the code changed since the last release. It shows the tests that run code without checking it, including code skipped as trivial. Use the stack's tool: Stryker (JavaScript/TypeScript), Stryker.NET (.NET), mutmut (Python), cargo-mutants (Rust), Gremlins (Go), PIT (Java/Kotlin). Limit the run to the changed files, because a full run is slow, and keep it out of the required CI checks. Report the surviving mutants with file:line, and add tests for the ones that matter before releasing.
-- **Tests are deterministic.** Inject the clock, random sources and IDs. Never sleep to wait for something; wait for a condition with a timeout.
+- **Tests are deterministic.** Domain methods take `now`, ids and random values as arguments. Time comes from a lib or framework clock, not a clock port (see Clean code). Never sleep to wait for something; wait for a condition with a timeout.
 
 ---
 
@@ -480,12 +511,15 @@ The use-case rule relies on the `*.usecase` naming from section 5. If the projec
 ### New feature
 - [ ] On a feature branch, not the default branch. A new `feature/<slug>` branch was cut from an up-to-date default branch only after the user agreed to it.
 - [ ] Identified the owning layer for each part: domain rule, use case, port, adapter, UI.
-- [ ] Ports are declared inward, implementations live in infrastructure, and both are registered in the composition root.
-- [ ] No use case or handler imports, injects or dispatches to another one. Shared logic is in the domain or behind a port.
-- [ ] Checked the lib folder for existing helpers, and added a new helper only if it is generic with several consumers.
-- [ ] Thresholds and limits are in policy or config.
+- [ ] Ports are declared inward, implementations live in infrastructure, and both are registered in the composition root. Infrastructure folders do not import siblings.
+- [ ] No new file unless it is a real seam (another caller, another vendor, or a class too big to read). File names match the repo's case (asked the user if the project was new or mixed).
+- [ ] No use case or handler imports, injects or dispatches to another one. Shared logic is in the domain or behind a port. Presentation talks only to use cases.
+- [ ] Entities record facts; handlers do not decide what a change meant. No catch-all `Changed` event.
+- [ ] Checked the lib folder for existing helpers, and added a new helper only if it is generic with several consumers. No clock port.
+- [ ] Thresholds and limits are in policy or config. Configuration is typed values from the composition root.
 - [ ] Unavailable data surfaces as unknown, not as failure.
-- [ ] Tests at the owning boundary. Architecture rules extended if a layer, alias, project or package was added.
+- [ ] The UI words backend rules; it does not re-implement them.
+- [ ] Tests at the owning boundary (real use cases on a throwaway schema when the app has a database). Architecture rules extended if a layer, alias, project or package was added.
 - [ ] New configuration added to `.env.example` and read through the config module. No real values committed.
 - [ ] PR title `feat(<scope>): ...`, with `!` or `BREAKING CHANGE:` if it breaks users (ask when unsure).
 - [ ] `AGENTS.md` / `docs/` updated if a rule or behaviour changed.

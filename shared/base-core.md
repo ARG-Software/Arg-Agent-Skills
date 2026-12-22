@@ -6,7 +6,7 @@ These rules work with any coding agent (Claude Code, Cursor, Codex, OpenCode, Gi
 
 ### Principles
 
-1. **Dependencies point inward.** Domain knows nothing. Application knows the domain. Infrastructure and presentation sit at the edges. Only the composition root builds concrete classes and wires them together.
+1. **Dependencies point inward.** Domain knows nothing. Application knows the domain. Infrastructure and presentation sit at the edges. Only the composition root builds concrete classes and wires them together. Infrastructure folders do not import siblings (a type-only import of a port is allowed). A job or event framework lives in infrastructure, over its own storage port; the application owns what a job or event is, not how it runs.
 2. **Architecture is tested, not hoped for.** Every layer rule is an automated test or lint rule that runs in CI.
 3. **Nothing reaches the default branch without a branch, a PR, a human review, and green CI.**
 4. **Reusable, domain-neutral helpers live in the `lib` folder**, never copied between files.
@@ -16,6 +16,8 @@ These rules work with any coding agent (Claude Code, Cursor, Codex, OpenCode, Gi
 8. **Follow the local style.** Read the neighbouring files before writing new ones, and match their naming, comment density, and idioms.
 9. **A use case never calls another use case.** A use case or command/query handler never imports, injects or dispatches to another one, and never takes the mediator or command bus as a dependency. Shared logic moves down into the domain (an entity, value object, domain service or policy) or behind a port. A flow that spans several use cases is chained at the edge (a controller, a UI-facing service, a saga or process manager) or through a domain event and its handler.
 10. **Business logic lives in the app, not in the database.** No stored procedures, triggers or database functions that hold business rules: they tie the logic to one database engine, so moving to another database (for example from relational to document) means porting the logic too. The database stores data and enforces integrity (keys, constraints, indexes). A stored procedure is a last resort, and **ask the user first**: explain the problem and whether fixing the schema, an index or the query would solve it instead. Only with their approval, add it behind a repository or port, keep it free of business rules, and note why in the code.
+11. **A file is a real seam.** Don't add a file for a type, stub, wrapper or helper that only one place uses. One implementation is a lookup, not a factory; several implementations are a factory plus a folder of them. Splitting domain contracts by kind of declaration is not a licence to split infrastructure the same way.
+12. **Entities decide; handlers carry out.** An entity records facts in the past tense from the method that changed it. Handlers never decide what a change meant, and the domain never builds jobs or talks to a queue. Presentation talks only to use cases, never to a repository or an application service. The UI words rules (status, prices, what a change would set off); it does not re-implement them.
 
 ### On every task
 
@@ -31,11 +33,11 @@ These rules work with any coding agent (Claude Code, Cursor, Codex, OpenCode, Gi
    - `chore/<slug>` / `docs/<slug>` for everything else
 
    Never commit to the default branch. Never force-push a shared branch.
-2. **Find the owning layer** for each part of the change. Put ports inward, adapters outward, and wire them in the composition root.
+2. **Find the owning layer** for each part of the change. Put ports inward, adapters outward, and wire them in the composition root. Don't add a file unless it is a real seam (another caller, another vendor, or a class too big to read).
 3. **Search the `lib` folder** before writing a small helper. Add a helper there only if it is generic and has more than one consumer.
 4. **Put constants in policy or config.** Thresholds, limits, weights and timeouts go in policy/config files, never as magic numbers.
-5. **Test at the owning boundary.** A bug fix starts with a failing test that reproduces it. Extend the architecture tests when you add a layer, alias, project, or owned package.
-6. **New configuration** goes in `.env.example` (with a dummy value and a comment) and is read only through the stack's config module.
+5. **Test at the owning boundary.** A bug fix starts with a failing test that reproduces it. Extend the architecture tests when you add a layer, alias, project, or owned package. Domain methods take `now` as an argument; time comes from a lib or framework clock, not a clock port. When the app has a database, use-case tests run the real use cases against a throwaway schema and fake only outbound ports.
+6. **New configuration** goes in `.env.example` (with a dummy value and a comment) and is read only through the stack's config module. The composition root passes typed values; infrastructure never imports that module.
 7. **Run the stack's verify command** before you push.
 8. **Open a PR** whose title is a Conventional Commit: `feat(<scope>): ...`, `fix(<scope>): ...`, or `!` / `BREAKING CHANGE:` for breaking changes. Ask the user when you are unsure whether a change is breaking. Request a reviewer, who can be a teammate or the user reviewing their own diff.
 9. **Never merge the PR yourself**, never bypass branch protection, and never merge a Release PR. Tell the user the PR is waiting for review and give them the link.
@@ -53,6 +55,7 @@ Write every name in full, as a word a reader would use in a sentence. Never shor
 - **Booleans read as questions**: `isExpired`, `hasPermission`, `canRetry`, `shouldNotify`.
 - **Allowed short forms** are only acronyms that are better known than their long form (`id`, `url`, `html`, `http`, `json`, `sql`, `api`, `dns`, `uuid`) and the domain's own terms. Write them as words: `userId`, `parseUrl`, `HttpClient`.
 - **Neighbouring code does not justify abbreviations.** Follow the local naming *pattern* (casing, suffixes, file names), but do not copy its abbreviations into new code.
+- **File names follow the repository.** Keep the case and kind suffix the repo already uses (`.usecase`, `.use-case`, `.UseCase`). If the project is new, or existing files mix styles, **ask the user** before creating files. Offer the usual options, and mention that we use words together with no dashes and a dot only before the kind (`jobsonlistingchange.usecase.ts`); they may prefer kebab-case (`jobs-on-listing-change.usecase.ts`), camelCase, PascalCase or dot-separated names. Once they pick, stick to it. Don't rename existing files to match a different case.
 
 ### When a piece is missing
 
