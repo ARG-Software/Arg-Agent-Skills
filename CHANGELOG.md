@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.0](https://github.com/ARG-Software/arg-agent-skills/compare/v2.5.0...v2.6.0) (2026-12-22)
+
+
+### Features
+
+* **base:** treat a file as a real seam and keep frameworks at the edge ([#39](https://github.com/ARG-Software/arg-agent-skills/issues/39)) ([14734bd](https://github.com/ARG-Software/arg-agent-skills/commit/14734bd4706e066a0c2aefaff05f4299ed84811b))
+
 ## [2.5.0](https://github.com/ARG-Software/arg-agent-skills/compare/v2.4.0...v2.5.0) (2026-12-02)
 
 
