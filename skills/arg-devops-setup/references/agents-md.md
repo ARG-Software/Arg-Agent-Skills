@@ -81,7 +81,7 @@ Always write `CLAUDE.md` (Claude Code does not read `AGENTS.md` directly). Add t
 | `.cursor/rules/agents.mdc` | front matter `alwaysApply: true` and a body pointing to `AGENTS.md`. Remove a legacy `.cursorrules` after moving its content. |
 | `GEMINI.md`, `.windsurfrules`, others | only if the team uses that agent: a pointer to `AGENTS.md`. |
 
-Codex and OpenCode read `AGENTS.md` with no extra file. Nested `AGENTS.md` files in subfolders are allowed for monorepos; the closest one to the edited file applies, so keep shared rules at the root.
+Codex and OpenCode read `AGENTS.md` with no extra file. Nested `AGENTS.md` files in subfolders are allowed for monorepos, and for any repo whose root file has grown too long. Keep shared rules and an index of the area files at the root, because some agents read only the closest file and others only the root one. Put a `CLAUDE.md` containing `@AGENTS.md` beside each nested file, so Claude Code loads it when work touches that folder.
 
 ## Merging existing rules
 

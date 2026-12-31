@@ -78,7 +78,7 @@ If the project lacks any of the following, propose adding it on a `chore/project
 - a ruleset protecting the default branch
 - squash-only merges
 - a PR template and `CODEOWNERS`
-- `AGENTS.md` as the single agent rulebook, with `CLAUDE.md` importing it
+- `AGENTS.md` as the agent rulebook (one at the root, plus one per area when it grows too long), with `CLAUDE.md` importing it
 - release-please with a `RELEASE_PLEASE_TOKEN` secret
 - `.env.example` plus the `.gitignore` rules for `.env`
 - a `lib` folder
@@ -123,10 +123,11 @@ Add a path alias per layer in `tsconfig.json` and in the bundler config (`@domai
 This is the rule that keeps an extension portable and testable. **Every call into the browser is implemented in `src/infrastructure/`**, behind a port (an interface) declared in `domain` or `application`. This covers:
 - `chrome.*` / `browser.*`: tabs, windows, scripting, storage, runtime messaging, webRequest, notifications, cookies, permissions, action, alarms, offscreen, sidePanel
 - functions injected into pages with `scripting.executeScript`, and the page-world stores they install
-- DOM access to the audited page, `fetch` to external services, IndexedDB, `navigator.*` feature detection
+- the global `document` and `window` of the page the extension works on, `fetch` to external services, IndexedDB, `navigator.*` feature detection
 
 Nothing else touches them:
 - **Domain, application, services, presentation and lib never reference `chrome` or `browser`.** Application code asks a port (`ITabs`, `IPageRuntime`, `ISettingsRepository`, `IBackgroundChannel`) and never knows which browser answers.
+- **Logic that reads a page may live in application, when the page arrives through a port.** Deciding which elements count and what they mean is the extension's own logic, not a browser detail. Such a function takes the page as a parameter (`collectHeadings(page: IPageRuntime)`), so a test can pass a fake page. Infrastructure supplies the real `document` and `window`. The function never reads those globals itself and never calls `chrome.*`. Functions serialized with `executeScript` stay in infrastructure.
 - **Presentation reaches browser features only through services.** Services call use cases, and use cases call ports. A popup component that needs the current tab calls `services.page.getCurrentTab()`, never `chrome.tabs.query`.
 - **Bootstrap only wires.** Entry files pick the per-browser adapter set (`createChromeAdapters()` / `createFirefoxAdapters()`) and pass it to the shared wiring. They may register listeners the platform requires at the top level, but the listener body calls an adapter or a router.
 - **Per-browser differences are subclass overrides.** Put the logic in a `Base*` class under `infrastructure/browser/base/`. Thin `Chrome*` / `Firefox*` / `Safari*` subclasses override only where the APIs really diverge. Never duplicate logic across browsers, and never branch on `if (isFirefox)` outside the adapters.

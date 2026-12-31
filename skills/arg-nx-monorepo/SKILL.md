@@ -78,7 +78,7 @@ If the project lacks any of the following, propose adding it on a `chore/project
 - a ruleset protecting the default branch
 - squash-only merges
 - a PR template and `CODEOWNERS`
-- `AGENTS.md` as the single agent rulebook, with `CLAUDE.md` importing it
+- `AGENTS.md` as the agent rulebook (one at the root, plus one per area when it grows too long), with `CLAUDE.md` importing it
 - release-please with a `RELEASE_PLEASE_TOKEN` secret
 - `.env.example` plus the `.gitignore` rules for `.env`
 - a `lib` folder
