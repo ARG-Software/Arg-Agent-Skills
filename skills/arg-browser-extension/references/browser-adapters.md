@@ -7,7 +7,7 @@ This is how one browser capability travels through the layers. The example is "r
 The application layer declares what it needs, in its own vocabulary. It contains no `chrome` types.
 
 ```ts
-// src/application/interfaces/browser/tabs.interface.ts
+// src/application/contracts/browser/tabs.contracts.ts
 export interface IBrowserTab {
   readonly id: number;
   readonly url: string;
@@ -26,7 +26,7 @@ export interface ITabs {
 
 ```ts
 // src/application/use-cases/getcurrenttab.usecase.ts
-import type { IBrowserTab, ITabs } from "@application/interfaces/browser/tabs.interface";
+import type { IBrowserTab, ITabs } from "@application/contracts/browser/tabs.contracts";
 import { isHttpUrl } from "@lib/url";
 
 export class GetCurrentTabUseCase {
@@ -42,7 +42,7 @@ export class GetCurrentTabUseCase {
 ```ts
 // src/services/page.service.ts
 import type { GetCurrentTabUseCase } from "@application/use-cases/getcurrenttab.usecase";
-import type { IBrowserTab } from "@application/interfaces/browser/tabs.interface";
+import type { IBrowserTab } from "@application/contracts/browser/tabs.contracts";
 
 export type { IBrowserTab };
 
@@ -65,7 +65,7 @@ Put the shared logic in a base class. Per-browser subclasses override only what 
 
 ```ts
 // src/infrastructure/browser/base/basetabs.adapter.ts
-import type { IBrowserTab, ITabs } from "@application/interfaces/browser/tabs.interface";
+import type { IBrowserTab, ITabs } from "@application/contracts/browser/tabs.contracts";
 
 export class BaseTabsAdapter implements ITabs {
   async current(): Promise<IBrowserTab | null> {
@@ -144,6 +144,29 @@ The Firefox entry calls the same `wirePanel` with `createFirefoxAdapters()`. The
 ## 6. Injected page scripts
 
 Functions passed to `chrome.scripting.executeScript` run inside the page and are serialized, so they cannot import. Keep them in `infrastructure/browser/page/`. Pass every constant through `args`, and return plain JSON. The adapter that injects them maps the result to an application DTO, and maps "blocked by page CSP" to an unavailable result.
+
+Code that is bundled into a registered content script can import, so its page-reading logic does not have to live here. It can sit in `application/` and receive the page through a port:
+
+```ts
+// src/application/contracts/runtime/pageruntime.contracts.ts
+export interface IPageRuntime {
+  readonly document?: Document;
+  readonly window?: Window;
+}
+```
+
+```ts
+// src/application/collectors/headings.ts
+import type { IPageRuntime } from "@application/contracts/runtime/pageruntime.contracts";
+
+/** Null when the page cannot be read, which is not the same as a page without headings. */
+export function collectHeadings(page: IPageRuntime): readonly string[] | null {
+  if (!page.document) return null;
+  return Array.from(page.document.querySelectorAll("h1, h2, h3"), (heading) => heading.textContent?.trim() ?? "");
+}
+```
+
+Infrastructure builds the real `IPageRuntime` from the globals, and the content-script entry in `bootstrap/` passes it in.
 
 ## 7. Testing adapters
 
