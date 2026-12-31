@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.0](https://github.com/ARG-Software/Arg-Agent-Skills/compare/v2.6.0...v2.7.0) (2026-12-31)
+
+
+### Features
+
+* **base:** split agent rules by area and name shared type files ([#41](https://github.com/ARG-Software/Arg-Agent-Skills/issues/41)) ([7e360c4](https://github.com/ARG-Software/Arg-Agent-Skills/commit/7e360c45eb26f8de6fa1a41aebe1083ed02eac89))
+
 ## [2.6.0](https://github.com/ARG-Software/arg-agent-skills/compare/v2.5.0...v2.6.0) (2026-12-22)
 
 
